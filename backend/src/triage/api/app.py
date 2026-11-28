@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from fastapi import FastAPI
 
+from triage.api.auth import CurrentUser
 from triage.config import get_settings
 
 settings = get_settings()
@@ -30,3 +31,9 @@ app = FastAPI(
 def health() -> dict[str, str]:
     """Unauthenticated liveness check. Returns the deployed commit SHA."""
     return {"status": "ok", "version": settings.git_sha}
+
+
+@app.get("/me")
+def me(user_sub: CurrentUser) -> dict[str, str]:
+    """The authenticated caller's user ID. Proves auth works end to end."""
+    return {"sub": user_sub}

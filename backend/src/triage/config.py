@@ -25,6 +25,8 @@ class Settings:
     work_queue_url: str | None
     # Only set locally, to point boto3 at ElasticMQ instead of real SQS.
     sqs_endpoint_url: str | None
+    cognito_user_pool_id: str | None
+    cognito_client_id: str | None
 
 
 @lru_cache
@@ -35,6 +37,8 @@ def get_settings() -> Settings:
         git_sha=os.environ.get("GIT_SHA", "dev"),
         work_queue_url=os.environ.get("WORK_QUEUE_URL") or None,
         sqs_endpoint_url=os.environ.get("SQS_ENDPOINT_URL") or None,
+        cognito_user_pool_id=os.environ.get("COGNITO_USER_POOL_ID") or None,
+        cognito_client_id=os.environ.get("COGNITO_CLIENT_ID") or None,
     )
     _refuse_local_overrides_on_lambda(settings)
     return settings

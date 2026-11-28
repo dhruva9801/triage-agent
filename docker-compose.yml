@@ -15,6 +15,10 @@ services:
     environment:
       TRIAGE_ENV: local
       AWS_REGION: us-east-1
+            # Local runs verify tokens against the real user pool: there is no auth
+      # bypass in any environment. Export both before `docker compose up`.
+      COGNITO_USER_POOL_ID: ${COGNITO_USER_POOL_ID:-}
+      COGNITO_CLIENT_ID: ${COGNITO_CLIENT_ID:-}
 
   worker:
     # Reuses the api image: the local poller needs the same code and deps,

@@ -10,10 +10,34 @@ resource "aws_apigatewayv2_integration" "api" {
   payload_format_version = "2.0"
 }
 
-# One catch-all route: API Gateway forwards everything and FastAPI routes it.
+# Rejects requests without a valid Cognito access token before they reach
+# (and bill) the Lambda. The app verifies the token again; see api/auth.py.
+resource "aws_apigatewayv2_authorizer" "cognito" {
+  api_id           = aws_apigatewayv2_api.http.id
+  name             = "cognito"
+  authorizer_type  = "JWT"
+  identity_sources = ["$request.header.Authorization"]
+
+  jwt_configuration {
+    issuer   = "https://${aws_cognito_user_pool.main.endpoint}"
+    audience = [aws_cognito_user_pool_client.web.id]
+  }
+}
+
+# Catch-all: every route needs a token unless it is listed separately below.
+# Secure by default; a new endpoint cannot be accidentally left open.
 resource "aws_apigatewayv2_route" "default" {
+  api_id             = aws_apigatewayv2_api.http.id
+  route_key          = "$default"
+  target             = "integrations/${aws_apigatewayv2_integration.api.id}"
+  authorization_type = "JWT"
+  authorizer_id      = aws_apigatewayv2_authorizer.cognito.id
+}
+
+# The only public route: the deploy smoke test calls it without a token.
+resource "aws_apigatewayv2_route" "health" {
   api_id    = aws_apigatewayv2_api.http.id
-  route_key = "$default"
+  route_key = "GET /health"
   target    = "integrations/${aws_apigatewayv2_integration.api.id}"
 }
 
@@ -39,6 +63,7 @@ resource "aws_apigatewayv2_stage" "default" {
       status           = "$context.status"
       responseLength   = "$context.responseLength"
       integrationError = "$context.integrationErrorMessage"
+      authorizerError  = "$context.authorizer.error"
     })
   }
 }
