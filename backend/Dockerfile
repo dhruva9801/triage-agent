@@ -38,6 +38,10 @@ RUN uv pip install --no-cache --require-hashes --python /var/lang/bin/python3 \
 
 # ---- api target -------------------------------------------------------------------
 FROM python:3.12-slim-bookworm AS api
+# The base image lags behind Debian security fixes; pull them in at build time.
+RUN apt-get update \
+    && apt-get -y upgrade \
+    && rm -rf /var/lib/apt/lists/*
 ARG GIT_SHA=dev
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
