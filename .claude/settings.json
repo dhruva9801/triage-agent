@@ -1,0 +1,29 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(aws)",
+      "Bash(aws *)",
+      "Bash(terraform *apply*)",
+      "Bash(terraform *destroy*)",
+      "Bash(terraform *plan*)",
+      "Bash(terraform *import*)",
+      "Bash(terraform *state*)",
+      "Bash(terraform *refresh*)",
+      "Bash(terraform *taint*)",
+      "Bash(terraform *force-unlock*)",
+      "Bash(terraform *console*)",
+      "Bash(terraform *output*)",
+      "Bash(git push*main*)",
+      "Bash(git push*--mirror*)",
+      "Bash(gh pr merge*)",
+      "Bash(gh workflow run*)",
+      "Bash(gh api*dispatches*)",
+      "Bash(gh api*rulesets*)",
+      "Bash(gh api*protection*)",
+      "Read(~/.aws/**)"
+    ],
+    "ask": [
+      "Bash(terraform *init*)"
+    ]
+  }
+}
