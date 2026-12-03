@@ -13,6 +13,8 @@ the simplest design that does the job.
 
 1. Never run `terraform apply`, `terraform destroy`, or any command against a
    real AWS account. Local tools, Docker Compose and moto only.
+   Pushing or merging to `main`, or running the `deploy` workflow by hand,
+   also deploys (`terraform apply -auto-approve`). Never do any of these.
 2. `infra/bootstrap/` is applied by hand. Propose changes to it; never apply
    them.
 3. Never weaken a security control (auth, IAM scope, permissions boundary,
