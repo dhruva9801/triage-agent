@@ -25,6 +25,23 @@ data "aws_iam_policy_document" "api" {
     actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
     resources = ["${aws_cloudwatch_log_group.api.arn}:*"]
   }
+  # Exactly the calls the posting routes make: no Scan, no DeleteItem.
+  statement {
+    sid       = "ReadWritePostings"
+    actions   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"]
+    resources = [aws_dynamodb_table.main.arn]
+  }
+  # Write-only: the API stores posting text but never reads it back.
+  statement {
+    sid       = "StoreRawText"
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.raw.arn}/raw/*"]
+  }
+  statement {
+    sid       = "EnqueueWork"
+    actions   = ["sqs:SendMessage"]
+    resources = [aws_sqs_queue.work.arn]
+  }
 }
 
 resource "aws_iam_role_policy" "api" {

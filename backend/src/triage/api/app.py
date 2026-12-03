@@ -10,6 +10,7 @@ from __future__ import annotations
 from fastapi import FastAPI
 
 from triage.api.auth import CurrentUser
+from triage.api.postings import router as postings_router
 from triage.config import get_settings
 
 settings = get_settings()
@@ -25,6 +26,7 @@ app = FastAPI(
     redoc_url=None,
     openapi_url="/openapi.json" if _is_local else None,
 )
+app.include_router(postings_router)
 
 
 @app.get("/health")
