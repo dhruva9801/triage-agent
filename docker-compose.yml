@@ -1,46 +1,82 @@
-# Local stack: API, worker, and an SQS-compatible queue.
+# Local stack: API, worker, and emulators for SQS, DynamoDB and S3.
+#   export COGNITO_USER_POOL_ID=... COGNITO_CLIENT_ID=...   (for authenticated routes)
 #   docker compose up --build
 #   curl localhost:8080/health
-#   cd backend && uv run python scripts/send_test_message.py
+
+x-api-image: &api-image
+  build:
+    context: ./backend
+    target: api
+    args:
+      GIT_SHA: local
+
+x-local-aws: &local-aws
+  TRIAGE_ENV: local
+  AWS_REGION: us-east-1
+  # The emulators ignore credentials; boto3 refuses to sign without some.
+  AWS_ACCESS_KEY_ID: local
+  AWS_SECRET_ACCESS_KEY: local
+  SQS_ENDPOINT_URL: http://elasticmq:9324
+  WORK_QUEUE_URL: http://elasticmq:9324/000000000000/triage-work
+  DYNAMODB_ENDPOINT_URL: http://aws:5000
+  S3_ENDPOINT_URL: http://aws:5000
+  TABLE_NAME: triage
+  RAW_BUCKET: triage-raw-local
 
 services:
   api:
-    build:
-      context: ./backend
-      target: api
-      args:
-        GIT_SHA: local
+    <<: *api-image
     ports:
       - "8080:8080"
     environment:
-      TRIAGE_ENV: local
-      AWS_REGION: us-east-1
-            # Local runs verify tokens against the real user pool: there is no auth
-      # bypass in any environment. Export both before `docker compose up`.
+      <<: *local-aws
+      # Tokens are verified against the real user pool: there is no auth
+      # bypass in any environment.
       COGNITO_USER_POOL_ID: ${COGNITO_USER_POOL_ID:-}
       COGNITO_CLIENT_ID: ${COGNITO_CLIENT_ID:-}
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+      elasticmq:
+        condition: service_started
 
   worker:
     # Reuses the api image: the local poller needs the same code and deps,
     # but not the Lambda runtime.
-    build:
-      context: ./backend
-      target: api
-      args:
-        GIT_SHA: local
+    <<: *api-image
     command: ["python", "-m", "triage.worker.local"]
-    environment:
-      TRIAGE_ENV: local
-      AWS_REGION: us-east-1
-      # ElasticMQ ignores credentials; boto3 refuses to sign without some.
-      AWS_ACCESS_KEY_ID: local
-      AWS_SECRET_ACCESS_KEY: local
-      SQS_ENDPOINT_URL: http://elasticmq:9324
-      WORK_QUEUE_URL: http://elasticmq:9324/000000000000/triage-work
+    environment: *local-aws
     depends_on:
-      - elasticmq
+      setup:
+        condition: service_completed_successfully
+      elasticmq:
+        condition: service_started
     # ElasticMQ has no healthcheck tooling in its image; restart until it's up.
     restart: on-failure
+
+  # Creates the table and bucket in the emulator, then exits.
+  setup:
+    <<: *api-image
+    command: ["python", "-m", "triage.local_setup"]
+    environment: *local-aws
+    depends_on:
+      aws:
+        condition: service_healthy
+
+  # DynamoDB and S3 emulator: moto, the same library the tests use.
+  # In memory only, so data resets on every restart.
+  aws:
+    image: motoserver/moto:5.2.3
+    ports:
+      - "5000:5000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:5000/moto-api/')"
+      interval: 2s
+      retries: 15
 
   elasticmq:
     image: softwaremill/elasticmq-native:1.7.1

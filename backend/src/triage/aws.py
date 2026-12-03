@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import boto3
+from botocore.config import Config
 
 if TYPE_CHECKING:
     from mypy_boto3_dynamodb.service_resource import Table
@@ -24,8 +25,11 @@ def sqs_client(region: str, endpoint_url: str | None = None) -> SQSClient:
 
 
 def s3_client(region: str, endpoint_url: str | None = None) -> S3Client:
+    # Local emulators serve every bucket from one host, so address buckets by
+    # path (host/bucket/key) instead of by subdomain (bucket.host/key).
+    config = Config(s3={"addressing_style": "path"}) if endpoint_url else None
     return boto3.client(  # pyright: ignore[reportUnknownMemberType]
-        "s3", region_name=region, endpoint_url=endpoint_url
+        "s3", region_name=region, endpoint_url=endpoint_url, config=config
     )
 
 

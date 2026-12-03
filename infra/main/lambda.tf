@@ -1,3 +1,6 @@
+
+# Api stuff
+
 resource "aws_lambda_function" "api" {
   function_name = "${var.project}-api"
   role          = aws_iam_role.api.arn
@@ -14,6 +17,9 @@ resource "aws_lambda_function" "api" {
       TRIAGE_ENV           = "aws"
       COGNITO_USER_POOL_ID = aws_cognito_user_pool.main.id
       COGNITO_CLIENT_ID    = aws_cognito_user_pool_client.web.id
+      TABLE_NAME           = aws_dynamodb_table.main.name
+      RAW_BUCKET           = aws_s3_bucket.raw.bucket
+      WORK_QUEUE_URL       = aws_sqs_queue.work.url
     }
   }
 
@@ -22,6 +28,8 @@ resource "aws_lambda_function" "api" {
     log_group  = aws_cloudwatch_log_group.api.name
   }
 }
+
+# Worker stuff
 
 resource "aws_lambda_function" "worker" {
   function_name = "${var.project}-worker"
