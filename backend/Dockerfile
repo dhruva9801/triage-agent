@@ -6,10 +6,8 @@
 #   worker  AWS Lambda Python base image, for the SQS-triggered worker.
 #
 # FROM lines use literal image references (not ARGs) so Dependabot can see and
-# bump them. Pin each to a digest after your first pull:
-#   docker pull python:3.12-slim-bookworm
-#   docker inspect --format '{{index .RepoDigests 0}}' python:3.12-slim-bookworm
-# then write FROM python:3.12-slim-bookworm@sha256:<digest>.
+# bump them. Base images are not pinned to digests: the final stages upgrade
+# OS packages at build time, and deploys pin the built image by digest instead.
 
 FROM ghcr.io/astral-sh/uv:0.13.8 AS uv
 FROM public.ecr.aws/awsguru/aws-lambda-adapter:1.0.1 AS lwa
@@ -60,7 +58,6 @@ CMD ["python", "-m", "uvicorn", "triage.api.app:app", "--host", "0.0.0.0", "--po
 
 # ---- worker target ----------------------------------------------------------------
 FROM public.ecr.aws/lambda/python:3.12 AS worker
-ARG GIT_SHA=dev
 # The Lambda base image lags behind Amazon Linux security fixes, so pull them
 # in at build time. The runtime interface emulator is a Go binary used only to
 # run this image outside Lambda; it never runs in AWS, so remove it rather
@@ -68,6 +65,7 @@ ARG GIT_SHA=dev
 RUN dnf -y upgrade --releasever=latest \
     && dnf clean all \
     && rm -f /usr/local/bin/aws-lambda-rie
+ARG GIT_SHA=dev
 ENV PYTHONDONTWRITEBYTECODE=1 \
     GIT_SHA=${GIT_SHA}
 COPY --from=worker-deps /opt/deps ${LAMBDA_TASK_ROOT}

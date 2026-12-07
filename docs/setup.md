@@ -12,10 +12,14 @@ Follow in order. Each step ends with a check; do not move on until it passes.
   console sign-in instead (AWS CLI 2.32+):
 
   ```bash
-  aws login --profile triage-admin   # sign in as the IAM user, not root
+  aws login --profile triage-admin --remote   # sign in as the IAM user, not root
   export AWS_PROFILE=triage-admin
   aws sts get-caller-identity        # Arn must end in :user/<name>
   ```
+
+  `--remote` prints a URL and asks for the code the browser shows. Use it
+  from WSL, where the Windows browser cannot reach the CLI's local callback.
+  Sessions last up to 12 hours; run the same command to renew.
 
   IAM Identity Center is the better option for teams, but it requires AWS
   Organizations, which moves a Free-plan account onto the Paid plan.
