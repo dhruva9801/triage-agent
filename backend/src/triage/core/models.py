@@ -26,6 +26,9 @@ class Status(StrEnum):
     FAILED = "FAILED"
 
 
+TERMINAL = frozenset({Status.ANALYZED, Status.FAILED})
+
+
 class Posting(BaseModel):
     model_config = ConfigDict(frozen=True)
 

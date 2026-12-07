@@ -29,6 +29,12 @@ class Settings:
     cognito_client_id: str | None
     # Postings one user may submit per UTC day. Each one costs model calls.
     daily_quota: int
+    # Worker: tries per posting before it is marked FAILED. Must not exceed the
+    # queue's maxReceiveCount, or work reaches the DLQ before it is recorded.
+    max_attempts: int
+    # Worker: how long a claim on a posting lasts. Longer than the worker's
+    # timeout, so a lease never expires while its holder is still running.
+    lease_seconds: int
     # Local only: point boto3 at the emulators in docker-compose.yml.
     sqs_endpoint_url: str | None
     dynamodb_endpoint_url: str | None
@@ -51,6 +57,8 @@ def get_settings() -> Settings:
         cognito_user_pool_id=_optional("COGNITO_USER_POOL_ID"),
         cognito_client_id=_optional("COGNITO_CLIENT_ID"),
         daily_quota=int(os.environ.get("DAILY_QUOTA", "20")),
+        max_attempts=int(os.environ.get("MAX_ATTEMPTS", "3")),
+        lease_seconds=int(os.environ.get("LEASE_SECONDS", "360")),
         sqs_endpoint_url=_optional("SQS_ENDPOINT_URL"),
         dynamodb_endpoint_url=_optional("DYNAMODB_ENDPOINT_URL"),
         s3_endpoint_url=_optional("S3_ENDPOINT_URL"),

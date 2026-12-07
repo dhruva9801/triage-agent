@@ -74,6 +74,18 @@ data "aws_iam_policy_document" "worker" {
     ]
     resources = [aws_sqs_queue.work.arn]
   }
+  # Claim, read and advance postings. No PutItem, Query, Scan or DeleteItem.
+  statement {
+    sid       = "AdvancePostings"
+    actions   = ["dynamodb:GetItem", "dynamodb:UpdateItem"]
+    resources = [aws_dynamodb_table.main.arn]
+  }
+  # Read-only: the worker reads posting text but never writes it.
+  statement {
+    sid       = "ReadRawText"
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.raw.arn}/raw/*"]
+  }
 }
 
 resource "aws_iam_role_policy" "worker" {

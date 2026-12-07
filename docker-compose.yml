@@ -45,7 +45,11 @@ services:
     # but not the Lambda runtime.
     <<: *api-image
     command: ["python", "-m", "triage.worker.local"]
-    environment: *local-aws
+    environment:
+      <<: *local-aws
+      # Shorter than ElasticMQ's 30 s visibility timeout, so a crashed
+      # worker's lease has expired by the time the message reappears.
+      LEASE_SECONDS: "25"
     depends_on:
       setup:
         condition: service_completed_successfully

@@ -62,7 +62,7 @@ its alarm. The rest is designed and arrives per the roadmap.
 - [x] Data layer: DynamoDB table, S3 bucket, posting store with conditional writes
 - [x] Auth: Cognito user pool, JWT validation at the gateway and in the app
 - [x] Ingest: submit and list postings, per-user daily quota
-- [ ] Worker pipeline: lease-based state machine, resume from last good stage
+- [x] Worker pipeline: lease-based state machine, resume from last good stage
 - [ ] Extraction: Bedrock structured output, schema validation, guardrails
 - [ ] Evaluation: hand-labeled golden set, precision/recall, cost per posting
 - [ ] Gap analysis against a stored profile
