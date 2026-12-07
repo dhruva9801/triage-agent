@@ -9,7 +9,7 @@
 # bump them. Base images are not pinned to digests: the final stages upgrade
 # OS packages at build time, and deploys pin the built image by digest instead.
 
-FROM ghcr.io/astral-sh/uv:0.13.8 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.13 AS uv
 FROM public.ecr.aws/awsguru/aws-lambda-adapter:1.0.1 AS lwa
 
 # ---- Export the locked, production-only dependency set (with hashes) --------
