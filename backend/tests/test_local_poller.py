@@ -9,6 +9,8 @@ from moto import mock_aws
 
 from tests.conftest import VALID_ULID
 from triage.aws import sqs_client
+from triage.core.messages import WorkMessage
+from triage.worker import handler
 from triage.worker.local import poll_once
 
 if TYPE_CHECKING:
@@ -35,7 +37,12 @@ def _not_visible_count(sqs: SQSClient, queue_url: str) -> int:
     return int(attrs["Attributes"]["ApproximateNumberOfMessagesNotVisible"])
 
 
-def test_successful_message_is_deleted(sqs: SQSClient) -> None:
+def test_successful_message_is_deleted(sqs: SQSClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The pipeline has its own tests; here only the poll/delete loop matters.
+    def do_nothing(message: WorkMessage) -> None:
+        pass
+
+    monkeypatch.setattr(handler, "process_message", do_nothing)
     queue_url = sqs.create_queue(QueueName="triage-work")["QueueUrl"]
     sqs.send_message(
         QueueUrl=queue_url,

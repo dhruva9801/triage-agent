@@ -8,26 +8,41 @@ Single-table layout, every item partitioned by the owner's Cognito `sub`:
 Every read and write takes the user's `sub` and builds the key from it, so no
 method can reach another tenant's items. Raw posting text lives in S3 under
 raw/<sub>/<id>.txt: it can be large, and DynamoDB items cap at 400 KB.
+
+Worker writes are fenced by a lease: a posting carries `lease_owner` and
+`lease_until` while a worker holds it, and every state change is conditional
+on the caller still being the owner.
 """
 
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, time, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from triage.core.models import Posting
+from triage.aws import dynamodb_table, s3_client
+from triage.core.models import Posting, Status
 
 if TYPE_CHECKING:
     from mypy_boto3_dynamodb.service_resource import Table
     from mypy_boto3_s3.client import S3Client
+
+    from triage.config import Settings
 
 
 class PostingExistsError(Exception):
     """A posting with this ID already exists for this user."""
 
 
+class LeaseLostError(Exception):
+    """The caller no longer holds the lease on this posting."""
+
+
 def _pk(user_sub: str) -> str:
     return f"USER#{user_sub}"
+
+
+def _key(user_sub: str, posting_id: str) -> dict[str, str]:
+    return {"PK": _pk(user_sub), "SK": f"POSTING#{posting_id}"}
 
 
 def raw_key(user_sub: str, posting_id: str) -> str:
@@ -41,12 +56,25 @@ class PostingStore:
         self._bucket = bucket
         self._conditional_failed = table.meta.client.exceptions.ConditionalCheckFailedException
 
+    @classmethod
+    def from_settings(cls, settings: Settings) -> PostingStore:
+        if settings.table_name is None or settings.raw_bucket is None:
+            raise RuntimeError("TABLE_NAME and RAW_BUCKET must be set")
+        return cls(
+            dynamodb_table(
+                settings.table_name, settings.aws_region, settings.dynamodb_endpoint_url
+            ),
+            s3_client(settings.aws_region, settings.s3_endpoint_url),
+            settings.raw_bucket,
+        )
+
+    # ---- API side ----------------------------------------------------------------
+
     def create(self, posting: Posting) -> None:
         """Insert a new posting. Never overwrites: a retried request with the
         same ID fails instead of silently resetting the posting's progress."""
         item = {
-            "PK": _pk(posting.user_sub),
-            "SK": f"POSTING#{posting.posting_id}",
+            **_key(posting.user_sub, posting.posting_id),
             **posting.model_dump(mode="json", exclude_none=True),
         }
         try:
@@ -55,8 +83,7 @@ class PostingStore:
             raise PostingExistsError(posting.posting_id) from exc
 
     def get(self, user_sub: str, posting_id: str) -> Posting | None:
-        response = self._table.get_item(Key={"PK": _pk(user_sub), "SK": f"POSTING#{posting_id}"})
-        item = response.get("Item")
+        item = self._table.get_item(Key=_key(user_sub, posting_id)).get("Item")
         return None if item is None else Posting.model_validate(item)
 
     def list_for_user(self, user_sub: str, limit: int = 50) -> list[Posting]:
@@ -103,3 +130,85 @@ class PostingStore:
     def get_raw(self, user_sub: str, posting_id: str) -> str:
         response = self._s3.get_object(Bucket=self._bucket, Key=raw_key(user_sub, posting_id))
         return response["Body"].read().decode()
+
+    # ---- worker side ---------------------------------------------------------------
+
+    def claim(
+        self, user_sub: str, posting_id: str, owner: str, now: datetime, lease_seconds: int
+    ) -> Posting | None:
+        """Take the lease on a posting and count one attempt, atomically.
+
+        Succeeds only if the posting exists, is not finished, and nobody holds
+        an unexpired lease. Returns None otherwise: the caller decides whether
+        that means "duplicate delivery" or "someone else is working on it".
+        """
+        try:
+            response = self._table.update_item(
+                Key=_key(user_sub, posting_id),
+                UpdateExpression=(
+                    "SET lease_owner = :owner, lease_until = :until, updated_at = :now_iso "
+                    "ADD attempt_count :one"
+                ),
+                ConditionExpression=(
+                    "attribute_exists(PK) AND NOT (#status IN (:analyzed, :failed)) "
+                    "AND (attribute_not_exists(lease_until) OR lease_until < :now)"
+                ),
+                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeValues={
+                    ":owner": owner,
+                    ":until": int(now.timestamp()) + lease_seconds,
+                    ":now": int(now.timestamp()),
+                    ":now_iso": now.isoformat(),
+                    ":one": 1,
+                    ":analyzed": Status.ANALYZED.value,
+                    ":failed": Status.FAILED.value,
+                },
+                ReturnValues="ALL_NEW",
+            )
+        except self._conditional_failed:
+            return None
+        return Posting.model_validate(response.get("Attributes", {}))
+
+    def advance(
+        self, posting: Posting, owner: str, new_status: Status, *, release: bool = False
+    ) -> Posting:
+        """Record that `posting` finished its current stage."""
+        update = "SET #status = :new, updated_at = :now"
+        if release:
+            update += " REMOVE lease_owner, lease_until"
+        return self._fenced_update(posting, owner, update, {":new": new_status.value})
+
+    def record_failure(self, posting: Posting, owner: str, error: str, *, final: bool) -> Posting:
+        """Store the error and release the lease. `final` also marks it FAILED."""
+        update = "SET last_error = :error, updated_at = :now"
+        values: dict[str, Any] = {":error": error[:500]}
+        if final:
+            update += ", #status = :failed"
+            values[":failed"] = Status.FAILED.value
+        return self._fenced_update(
+            posting, owner, update + " REMOVE lease_owner, lease_until", values
+        )
+
+    def _fenced_update(
+        self, posting: Posting, owner: str, update: str, values: dict[str, Any]
+    ) -> Posting:
+        """Apply `update` only if `owner` still holds the lease and the status
+        has not moved since `posting` was read. A worker whose lease expired
+        can therefore never overwrite newer progress made by another worker."""
+        try:
+            response = self._table.update_item(
+                Key=_key(posting.user_sub, posting.posting_id),
+                UpdateExpression=update,
+                ConditionExpression="lease_owner = :owner AND #status = :expected",
+                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeValues={
+                    **values,
+                    ":owner": owner,
+                    ":expected": posting.status.value,
+                    ":now": datetime.now(UTC).isoformat(),
+                },
+                ReturnValues="ALL_NEW",
+            )
+        except self._conditional_failed as exc:
+            raise LeaseLostError(posting.posting_id) from exc
+        return Posting.model_validate(response.get("Attributes", {}))

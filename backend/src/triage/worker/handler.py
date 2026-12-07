@@ -6,23 +6,41 @@ per message, so one bad posting never fails its neighbours.
 
 from __future__ import annotations
 
+from functools import lru_cache
 from typing import Any
 
 from aws_lambda_powertools import Logger
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from pydantic import ValidationError
 
+from triage.config import get_settings
 from triage.core.messages import WorkMessage
+from triage.pipeline import Pipeline, default_stages
+from triage.store import PostingStore
 
 logger = Logger(service="triage-worker")
 
 
+@lru_cache
+def get_pipeline() -> Pipeline:
+    """Built once per Lambda container, reused by every invocation."""
+    settings = get_settings()
+    store = PostingStore.from_settings(settings)
+    return Pipeline(
+        store=store,
+        stages=default_stages(store),
+        max_attempts=settings.max_attempts,
+        lease_seconds=settings.lease_seconds,
+    )
+
+
 def process_message(message: WorkMessage) -> None:
-    """Do the work for one posting. For now this only logs the message."""
+    """Do the work for one posting."""
     logger.info(
         "received work message",
         extra={"posting_id": message.posting_id, "user_sub": message.user_sub},
     )
+    get_pipeline().run(message)
 
 
 def process_records(records: list[dict[str, Any]]) -> list[str]:

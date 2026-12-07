@@ -28,6 +28,17 @@ class FakeContext:
     aws_request_id: str = "req-1"
 
 
+@pytest.fixture(autouse=True)
+def _no_pipeline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests cover message handling; the pipeline has its own tests."""
+    monkeypatch.setattr(worker, "get_pipeline", lambda: _NoOpPipeline())
+
+
+class _NoOpPipeline:
+    def run(self, message: WorkMessage) -> None:
+        pass
+
+
 def test_valid_message_succeeds() -> None:
     assert worker.process_records([_record("m1", _valid_body())]) == []
 

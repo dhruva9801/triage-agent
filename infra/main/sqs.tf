@@ -1,3 +1,10 @@
+locals {
+  # Shared by the queue and the worker (MAX_ATTEMPTS): the worker records a
+  # posting as FAILED on its last allowed attempt, so only messages whose
+  # bookkeeping itself failed ever reach the DLQ and fire its alarm.
+  max_receive_count = 3
+}
+
 resource "aws_sqs_queue" "work_dlq" {
   name                      = "${var.project}-work-dlq"
   message_retention_seconds = 1209600 # 14 days, the maximum: time to investigate
@@ -15,7 +22,7 @@ resource "aws_sqs_queue" "work" {
 
   redrive_policy = jsonencode({
     deadLetterTargetArn = aws_sqs_queue.work_dlq.arn
-    maxReceiveCount     = 3
+    maxReceiveCount     = local.max_receive_count
   })
 }
 

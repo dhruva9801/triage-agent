@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Response, status
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from triage.api.auth import CurrentUser
-from triage.aws import dynamodb_table, s3_client, sqs_client
+from triage.aws import sqs_client
 from triage.config import Settings, get_settings
 from triage.core.messages import ULID_PATTERN, WorkMessage
 from triage.core.models import Posting, Source, Status
@@ -47,14 +47,7 @@ class PostingOut(BaseModel):
 
 @lru_cache
 def get_store() -> PostingStore:
-    settings = get_settings()
-    if settings.table_name is None or settings.raw_bucket is None:
-        raise RuntimeError("TABLE_NAME and RAW_BUCKET must be set")
-    return PostingStore(
-        dynamodb_table(settings.table_name, settings.aws_region, settings.dynamodb_endpoint_url),
-        s3_client(settings.aws_region, settings.s3_endpoint_url),
-        settings.raw_bucket,
-    )
+    return PostingStore.from_settings(get_settings())
 
 
 @lru_cache
