@@ -5,6 +5,9 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 
+# Eval postings: the text belongs to the employers. Commit URLs and labels only.
+backend/eval/postings/
+
 # Terraform: state can contain sensitive values; never commit it.
 **/.terraform/
 *.tfstate
