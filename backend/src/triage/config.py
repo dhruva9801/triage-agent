@@ -27,6 +27,9 @@ class Settings:
     raw_bucket: str | None
     cognito_user_pool_id: str | None
     cognito_client_id: str | None
+    # Worker: the Bedrock inference profile used for extraction. Configuration,
+    # not code, so a model change is a one-line deploy checked by the evals.
+    bedrock_model_id: str | None
     # Postings one user may submit per UTC day. Each one costs model calls.
     daily_quota: int
     # Worker: tries per posting before it is marked FAILED. Must not exceed the
@@ -56,6 +59,7 @@ def get_settings() -> Settings:
         raw_bucket=_optional("RAW_BUCKET"),
         cognito_user_pool_id=_optional("COGNITO_USER_POOL_ID"),
         cognito_client_id=_optional("COGNITO_CLIENT_ID"),
+        bedrock_model_id=_optional("BEDROCK_MODEL_ID"),
         daily_quota=int(os.environ.get("DAILY_QUOTA", "20")),
         max_attempts=int(os.environ.get("MAX_ATTEMPTS", "3")),
         lease_seconds=int(os.environ.get("LEASE_SECONDS", "360")),

@@ -16,6 +16,7 @@ on the caller still being the owner.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import UTC, date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -170,13 +171,32 @@ class PostingStore:
         return Posting.model_validate(response.get("Attributes", {}))
 
     def advance(
-        self, posting: Posting, owner: str, new_status: Status, *, release: bool = False
+        self,
+        posting: Posting,
+        owner: str,
+        new_status: Status,
+        *,
+        fields: Mapping[str, Any] | None = None,
+        release: bool = False,
     ) -> Posting:
-        """Record that `posting` finished its current stage."""
+        """Record that `posting` finished its current stage.
+
+        `fields` (the stage's output) is saved in the same write as the status
+        change, so a stage's result and its completion land together or not at
+        all: a crash can never leave EXTRACTED without an extraction.
+        """
         update = "SET #status = :new, updated_at = :now"
+        names: dict[str, str] = {}
+        values: dict[str, Any] = {":new": new_status.value}
+        # Placeholders for every name and value: no field can collide with a
+        # DynamoDB reserved word or inject expression syntax.
+        for i, (name, value) in enumerate((fields or {}).items()):
+            update += f", #f{i} = :f{i}"
+            names[f"#f{i}"] = name
+            values[f":f{i}"] = value
         if release:
             update += " REMOVE lease_owner, lease_until"
-        return self._fenced_update(posting, owner, update, {":new": new_status.value})
+        return self._fenced_update(posting, owner, update, values, names)
 
     def record_failure(self, posting: Posting, owner: str, error: str, *, final: bool) -> Posting:
         """Store the error and release the lease. `final` also marks it FAILED."""
@@ -190,7 +210,12 @@ class PostingStore:
         )
 
     def _fenced_update(
-        self, posting: Posting, owner: str, update: str, values: dict[str, Any]
+        self,
+        posting: Posting,
+        owner: str,
+        update: str,
+        values: dict[str, Any],
+        names: dict[str, str] | None = None,
     ) -> Posting:
         """Apply `update` only if `owner` still holds the lease and the status
         has not moved since `posting` was read. A worker whose lease expired
@@ -200,7 +225,7 @@ class PostingStore:
                 Key=_key(posting.user_sub, posting.posting_id),
                 UpdateExpression=update,
                 ConditionExpression="lease_owner = :owner AND #status = :expected",
-                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeNames={**(names or {}), "#status": "status"},
                 ExpressionAttributeValues={
                     **values,
                     ":owner": owner,

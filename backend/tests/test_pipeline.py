@@ -3,13 +3,15 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from moto import mock_aws
 
+from tests.conftest import extraction_fields
 from triage.aws import dynamodb_table, s3_client
 from triage.core.messages import WorkMessage
-from triage.core.models import Posting, Source, Status
+from triage.core.models import Extraction, Posting, Source, Status
 from triage.pipeline import LeaseHeldError, Pipeline, Stage, default_stages
 from triage.store import LeaseLostError, PostingStore
 
@@ -49,12 +51,25 @@ class Stages:
         return {cur: (nxt, self._stage(cur)) for cur, nxt in zip(order, order[1:], strict=False)}
 
     def _stage(self, status: Status) -> Stage:
-        def run(posting: Posting) -> None:
+        def run(posting: Posting) -> dict[str, Any]:
             self.calls[status] += 1
             if status in self.broken:
                 raise RuntimeError(f"{status} broke")
+            return {}
 
         return run
+
+
+class FakeExtractor:
+    """Stands in for Bedrock: counts calls, returns a fixed extraction."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+        self.result = Extraction.model_validate(extraction_fields())
+
+    def extract(self, posting_text: str) -> Extraction:
+        self.calls += 1
+        return self.result
 
 
 def submit(store: PostingStore) -> WorkMessage:
@@ -168,8 +183,37 @@ def test_default_fetch_fails_when_the_text_is_missing(store: PostingStore) -> No
     posting = Posting.new(USER, Source.MANUAL)
     store.create(posting)  # no put_raw
     message = WorkMessage(user_sub=USER, posting_id=posting.posting_id)
-    real = Pipeline(store, default_stages(store), max_attempts=3, lease_seconds=60)
+    real = Pipeline(store, default_stages(store, FakeExtractor()), max_attempts=3, lease_seconds=60)
 
     with pytest.raises(Exception, match="NoSuchKey"):
         real.run(message)
     assert status_of(store, message).status is Status.PENDING
+
+
+def test_the_extraction_is_saved_with_the_status_and_reads_back(store: PostingStore) -> None:
+    message, extractor = submit(store), FakeExtractor()
+
+    Pipeline(store, default_stages(store, extractor), max_attempts=3, lease_seconds=60).run(message)
+
+    posting = status_of(store, message)
+    assert posting.status is Status.ANALYZED
+    # Round-trips through DynamoDB (which returns numbers as Decimal).
+    assert posting.extraction == extractor.result
+
+
+def test_a_retry_after_extraction_never_pays_for_the_model_again(store: PostingStore) -> None:
+    message, extractor = submit(store), FakeExtractor()
+    stages = default_stages(store, extractor)
+
+    def broken_analyze(posting: Posting) -> dict[str, Any]:
+        raise RuntimeError("analysis broke")
+
+    with pytest.raises(RuntimeError):
+        failing = {**stages, Status.EXTRACTED: (Status.ANALYZED, broken_analyze)}
+        Pipeline(store, failing, max_attempts=3, lease_seconds=60).run(message)
+    assert status_of(store, message).extraction == extractor.result
+
+    Pipeline(store, stages, max_attempts=3, lease_seconds=60).run(message)
+
+    assert status_of(store, message).status is Status.ANALYZED
+    assert extractor.calls == 1

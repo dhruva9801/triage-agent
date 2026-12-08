@@ -23,37 +23,52 @@ import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any, Protocol
 
 from aws_lambda_powertools import Logger
 
 from triage.core.messages import WorkMessage
-from triage.core.models import TERMINAL, Posting, Source, Status
+from triage.core.models import TERMINAL, Extraction, Posting, Source, Status
 from triage.store import LeaseLostError, PostingStore
 
 logger = Logger(service="triage-worker")
 
-Stage = Callable[[Posting], None]
+# A stage does its work and returns the fields to save with its status
+# change: {} when it has nothing to store.
+Stage = Callable[[Posting], dict[str, Any]]
+
+
+class PostingExtractor(Protocol):
+    """What the extract stage needs. The Bedrock `Extractor` is one; tests use fakes."""
+
+    def extract(self, posting_text: str) -> Extraction: ...
 
 
 class LeaseHeldError(Exception):
     """Another worker holds the lease; SQS will redeliver the message later."""
 
 
-def default_stages(store: PostingStore) -> dict[Status, tuple[Status, Stage]]:
+def default_stages(
+    store: PostingStore, extractor: PostingExtractor
+) -> dict[Status, tuple[Status, Stage]]:
     """Each status maps to (next status, the work that gets it there)."""
 
-    def fetch(posting: Posting) -> None:
+    def fetch(posting: Posting) -> dict[str, Any]:
         # Manual postings arrive with their text. Reading it here makes a
         # missing object fail at the first stage, not halfway through.
         if posting.source is not Source.MANUAL:
             raise NotImplementedError(f"source {posting.source} is not supported yet")
         store.get_raw(posting.user_sub, posting.posting_id)
+        return {}
 
-    def extract(posting: Posting) -> None:
-        logger.info("extraction not implemented yet", extra={"posting_id": posting.posting_id})
+    def extract(posting: Posting) -> dict[str, Any]:
+        text = store.get_raw(posting.user_sub, posting.posting_id)
+        extraction = extractor.extract(text)
+        return {"extraction": extraction.model_dump(mode="json")}
 
-    def analyze(posting: Posting) -> None:
+    def analyze(posting: Posting) -> dict[str, Any]:
         logger.info("analysis not implemented yet", extra={"posting_id": posting.posting_id})
+        return {}
 
     return {
         Status.PENDING: (Status.FETCHED, fetch),
@@ -102,9 +117,9 @@ class Pipeline:
         try:
             while posting.status not in TERMINAL:
                 next_status, stage = self.stages[posting.status]
-                stage(posting)
+                fields = stage(posting)
                 posting = self.store.advance(
-                    posting, owner, next_status, release=next_status in TERMINAL
+                    posting, owner, next_status, fields=fields, release=next_status in TERMINAL
                 )
                 logger.info("stage complete", extra={**log, "status": posting.status.value})
         except LeaseLostError:
