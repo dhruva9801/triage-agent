@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 
@@ -13,6 +14,22 @@ os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
 os.environ.setdefault("AWS_REGION", "us-east-1")
 
 VALID_ULID = "01J9Z3K8Q5V7X2M4N6P8R0T2W4"
+
+
+def extraction_fields(**overrides: Any) -> dict[str, Any]:
+    """A valid extraction as the model would return it, with optional changes."""
+    return {
+        "title": "Backend Engineer",
+        "company": "Acme",
+        "seniority": "mid",
+        "employment_type": "full_time",
+        "work_mode": "hybrid",
+        "locations": ["New York, NY"],
+        "min_years_experience": 3,
+        "required_skills": ["Python", "AWS"],
+        "preferred_skills": ["Terraform"],
+        **overrides,
+    }
 
 
 @pytest.fixture(autouse=True)

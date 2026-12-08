@@ -13,9 +13,26 @@ import boto3
 from botocore.config import Config
 
 if TYPE_CHECKING:
+    from mypy_boto3_bedrock_runtime.client import BedrockRuntimeClient
     from mypy_boto3_dynamodb.service_resource import Table
     from mypy_boto3_s3.client import S3Client
     from mypy_boto3_sqs.client import SQSClient
+
+
+def bedrock_runtime_client(region: str) -> BedrockRuntimeClient:
+    # No endpoint override: Bedrock has no local emulator, so every
+    # environment talks to the real service.
+    config = Config(
+        # The first request with a new output schema compiles a grammar,
+        # which AWS says can take up to ~90 s. The default 60 s would cut it off.
+        read_timeout=120,
+        connect_timeout=5,
+        # Standard mode backs off and retries throttling and transient errors.
+        retries={"mode": "standard", "max_attempts": 3},
+    )
+    return boto3.client(  # pyright: ignore[reportUnknownMemberType]
+        "bedrock-runtime", region_name=region, config=config
+    )
 
 
 def sqs_client(region: str, endpoint_url: str | None = None) -> SQSClient:

@@ -31,8 +31,8 @@ flowchart LR
     RC --> Q
 ```
 
-Built so far: API Gateway, both Lambdas, the queue, the dead-letter queue and
-its alarm. The rest is designed and arrives per the roadmap.
+Built so far: everything except the hourly reconciler, which arrives per the
+roadmap.
 
 ## Design decisions
 
@@ -42,6 +42,12 @@ its alarm. The rest is designed and arrives per the roadmap.
 - **One message per posting, with a dead-letter queue.** A bad posting fails
   alone. After three receives it lands in the DLQ and an alarm sends an email;
   failed work is never silently dropped.
+- **Model output is checked twice.** Bedrock's constrained decoding forces the
+  reply into the JSON schema generated from the Pydantic model; the model's
+  validators then enforce what a schema cannot (plausible years, skills as
+  short names). A violation gets one correction turn that shows the model its
+  own errors. The model ID is configuration, so changing models is a one-line
+  deploy.
 - **Messages carry IDs, never content.** Posting text lives in S3, so there is
   exactly one copy to trust.
 - **No stored cloud credentials.** GitHub Actions assumes AWS roles through
@@ -63,7 +69,7 @@ its alarm. The rest is designed and arrives per the roadmap.
 - [x] Auth: Cognito user pool, JWT validation at the gateway and in the app
 - [x] Ingest: submit and list postings, per-user daily quota
 - [x] Worker pipeline: lease-based state machine, resume from last good stage
-- [ ] Extraction: Bedrock structured output, schema validation, guardrails
+- [x] Extraction: Bedrock structured output, validation, one correction turn
 - [ ] Evaluation: hand-labeled golden set, precision/recall, cost per posting
 - [ ] Gap analysis against a stored profile
 - [ ] Reconciler for stuck work, documented failure drills
@@ -80,6 +86,13 @@ uv sync --locked
 uv run ruff check . && uv run pyright && uv run pytest
 cd ..
 docker compose up --build
+```
+
+Extraction calls the real Bedrock model (there is no emulator). Export
+short-lived credentials before `docker compose up`, or the extract stage fails:
+
+```bash
+eval "$(aws configure export-credentials --format env)"
 ```
 
 Then, in another terminal:

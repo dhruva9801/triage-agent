@@ -42,6 +42,7 @@ resource "aws_lambda_function" "worker" {
       TABLE_NAME              = aws_dynamodb_table.main.name
       RAW_BUCKET              = aws_s3_bucket.raw.bucket
       MAX_ATTEMPTS            = local.max_receive_count
+      BEDROCK_MODEL_ID        = var.bedrock_model_id
       # Outlives any single invocation, so a live worker never loses its lease.
       LEASE_SECONDS = var.worker_timeout_seconds + 60
     }

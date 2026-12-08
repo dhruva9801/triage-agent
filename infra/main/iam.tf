@@ -1,6 +1,12 @@
 # One role per function, least privilege, every role fenced by the
 # permissions boundary from infra/bootstrap.
 
+locals {
+  # us.anthropic.claude-... -> anthropic.claude-...: the model behind the profile.
+  bedrock_foundation_model = regex("^[a-z]+\\.(.+)$", var.bedrock_model_id)[0]
+  bedrock_profile_arn      = "arn:aws:bedrock:${var.aws_region}:${local.account_id}:inference-profile/${var.bedrock_model_id}"
+}
+
 data "aws_iam_policy_document" "lambda_trust" {
   statement {
     actions = ["sts:AssumeRole"]
@@ -85,6 +91,25 @@ data "aws_iam_policy_document" "worker" {
     sid       = "ReadRawText"
     actions   = ["s3:GetObject"]
     resources = ["${aws_s3_bucket.raw.arn}/raw/*"]
+  }
+  # One model, through one inference profile. The profile spreads requests
+  # over several Regions, so the model is allowed in any Region, but only
+  # when the call arrives through this profile. Converse is authorized as
+  # InvokeModel; no streaming, so no InvokeModelWithResponseStream.
+  statement {
+    sid       = "InvokeViaInferenceProfile"
+    actions   = ["bedrock:InvokeModel"]
+    resources = [local.bedrock_profile_arn]
+  }
+  statement {
+    sid       = "InvokeModelOnlyThroughProfile"
+    actions   = ["bedrock:InvokeModel"]
+    resources = ["arn:aws:bedrock:*::foundation-model/${local.bedrock_foundation_model}"]
+    condition {
+      test     = "StringEquals"
+      variable = "bedrock:InferenceProfileArn"
+      values   = [local.bedrock_profile_arn]
+    }
   }
 }
 

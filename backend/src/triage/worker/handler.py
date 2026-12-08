@@ -13,8 +13,10 @@ from aws_lambda_powertools import Logger
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from pydantic import ValidationError
 
+from triage.aws import bedrock_runtime_client
 from triage.config import get_settings
 from triage.core.messages import WorkMessage
+from triage.extractor import Extractor
 from triage.pipeline import Pipeline, default_stages
 from triage.store import PostingStore
 
@@ -25,10 +27,13 @@ logger = Logger(service="triage-worker")
 def get_pipeline() -> Pipeline:
     """Built once per Lambda container, reused by every invocation."""
     settings = get_settings()
+    if settings.bedrock_model_id is None:
+        raise RuntimeError("BEDROCK_MODEL_ID must be set")
     store = PostingStore.from_settings(settings)
+    extractor = Extractor(bedrock_runtime_client(settings.aws_region), settings.bedrock_model_id)
     return Pipeline(
         store=store,
-        stages=default_stages(store),
+        stages=default_stages(store, extractor),
         max_attempts=settings.max_attempts,
         lease_seconds=settings.lease_seconds,
     )

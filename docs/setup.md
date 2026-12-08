@@ -94,6 +94,26 @@ terraform output
 (gitignored). Back it up; losing it is recoverable with `terraform import`,
 but tedious.
 
+## 3b. Enable the Bedrock model (once per account)
+
+The worker extracts with Claude Haiku 4.5 through the `us.` inference profile
+(`bedrock_model_id` in `infra/main/variables.tf`).
+
+1. Anthropic models need a one-time use-case form: Bedrock console (N.
+   Virginia) → Model catalog → Claude Haiku 4.5 → open in the playground and
+   submit the form it shows.
+2. Call the model once **as the admin user**. The first call to a
+   Marketplace model creates the account's subscription, which needs
+   Marketplace permissions the worker role deliberately lacks:
+
+   ```bash
+   aws bedrock-runtime converse --model-id us.anthropic.claude-haiku-4-5-20251001-v1:0 \
+     --messages '[{"role":"user","content":[{"text":"Reply with: ok"}]}]' \
+     --query stopReason --output text
+   ```
+
+**Check:** it prints `end_turn`.
+
 ## 4. Configure GitHub
 
 Settings → Secrets and variables → Actions → **Variables** (none of these
@@ -153,6 +173,10 @@ visibility timeout it reaches the DLQ after about 90 minutes, and the alarm
 sends an email. This proves the alerting path end to end.
 
 ## Troubleshooting
+
+**Bedrock: "`<model>` is not available for this account".** Some newer models
+are gated per account and the form does not unlock them. Use a model your
+account can call and set `bedrock_model_id` to it.
 
 **`Not authorized to perform sts:AssumeRoleWithWebIdentity`.** The OIDC `sub`
 claim did not match the trust policy. Re-run the `gh api` command from step 3

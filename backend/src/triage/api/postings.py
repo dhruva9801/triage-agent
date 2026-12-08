@@ -18,7 +18,7 @@ from triage.api.auth import CurrentUser
 from triage.aws import sqs_client
 from triage.config import Settings, get_settings
 from triage.core.messages import ULID_PATTERN, WorkMessage
-from triage.core.models import Posting, Source, Status
+from triage.core.models import Extraction, Posting, Source, Status
 from triage.store import PostingStore
 from triage.work_queue import WorkQueue
 
@@ -41,6 +41,8 @@ class PostingOut(BaseModel):
     url: str | None
     status: Status
     last_error: str | None
+    # Null until the worker has finished extraction.
+    extraction: Extraction | None
     created_at: datetime
     updated_at: datetime
 
