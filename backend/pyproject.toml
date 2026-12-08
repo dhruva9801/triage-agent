@@ -44,7 +44,7 @@ select = ["E", "F", "I", "B", "UP", "S", "SIM"]
 "tests/**" = ["S101"]
 
 [tool.pyright]
-include = ["src", "tests"]
+include = ["src", "tests", "scripts/collect_postings.py"]
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
 venvPath = "."

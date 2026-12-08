@@ -1,0 +1,15 @@
+{
+  "labeled": false,
+  "notes": "",
+  "extraction": {
+    "title": "",
+    "company": null,
+    "seniority": "unknown",
+    "employment_type": "unknown",
+    "work_mode": "unknown",
+    "locations": [],
+    "min_years_experience": null,
+    "required_skills": [],
+    "preferred_skills": []
+  }
+}
