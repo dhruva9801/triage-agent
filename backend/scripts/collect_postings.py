@@ -9,8 +9,12 @@ is saved as:
     eval/postings.jsonl      where each posting came from, with a hash (committed)
     eval/labels/<id>.json    a blank label to fill in by hand (committed)
 
+Each posting is saved as the job details a reader sees beside the description
+on the board (location, workplace, employment type, team), then the description.
+
 Run from backend/, on your own machine:
     uv run python scripts/collect_postings.py --per-section 13
+    uv run python scripts/collect_postings.py --refresh    # re-download the saved set
 
 Re-running is safe: postings already collected are kept, and a label file is
 never overwritten once it exists.
@@ -31,7 +35,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 README_URL = "https://raw.githubusercontent.com/SimplifyJobs/Summer2027-Internships/dev/README.md"
 # Section key -> words in the README heading. SWE first: it is the target role.
@@ -207,6 +211,11 @@ def fetch_json(url: str) -> Any:
         raise FetchError(f"{url}: {exc}") from exc
 
 
+def _shown(value: Any) -> bool:
+    """A detail worth printing: boards fill unknown fields with "" or "unspecified"."""
+    return bool(value) and str(value).strip().lower() not in {"", "unspecified", "none"}
+
+
 class Boards:
     """Fetches posting text. Ashby only serves whole boards, so each is fetched once."""
 
@@ -216,26 +225,56 @@ class Boards:
         self._ashby: dict[str, Any] = {}
 
     def text(self, source: Source) -> str:
+        """The job details shown beside the posting, then its description."""
+        details, body = self._posting(source)
+        lines = [f"{name}: {value}" for name, value in details.items() if _shown(value)]
+        return "\n".join([*lines, "", body]).strip() if lines else body
+
+    def _posting(self, source: Source) -> tuple[dict[str, Any], str]:
         if source.board == "greenhouse":
             job = self._get(
                 f"https://boards-api.greenhouse.io/v1/boards/{source.org}/jobs/{source.job_id}"
             )
+            details = {"Location": job.get("location", {}).get("name")}
             # Greenhouse sends the HTML entity-escaped: &lt;p&gt; rather than <p>.
-            return html_to_text(html.unescape(str(job["content"])))
+            return details, html_to_text(html.unescape(str(job["content"])))
         if source.board == "lever":
             job = self._get(f"https://api.lever.co/v0/postings/{source.org}/{source.job_id}")
+            categories = job.get("categories", {})
+            details = {
+                "Location": "; ".join(categories.get("allLocations") or [])
+                or categories.get("location"),
+                "Workplace": job.get("workplaceType"),
+                "Commitment": categories.get("commitment"),
+                "Team": categories.get("team"),
+            }
             parts = [str(job.get("descriptionPlain", ""))]
             for item in job.get("lists", []):
                 parts.append(f"{item['text']}\n{html_to_text(str(item['content']))}")
             parts.append(str(job.get("additionalPlain", "")))
-            return "\n\n".join(part.strip() for part in parts if part.strip())
+            return details, "\n\n".join(part.strip() for part in parts if part.strip())
         if source.org not in self._ashby:
             self._ashby[source.org] = self._get(
                 f"https://api.ashbyhq.com/posting-api/job-board/{source.org}"
             )
         for job in self._ashby[source.org].get("jobs", []):
             if job.get("id") == source.job_id:
-                return str(job.get("descriptionPlain", "")).strip()
+                others: list[str] = []
+                for extra in cast(list[Any], job.get("secondaryLocations") or []):
+                    place = (
+                        cast(dict[str, Any], extra).get("location")
+                        if isinstance(extra, dict)
+                        else extra
+                    )
+                    others.append(str(place))
+                details = {
+                    "Location": "; ".join([str(job.get("location") or ""), *others]).strip("; "),
+                    "Workplace": job.get("workplaceType")
+                    or ("Remote" if job.get("isRemote") else None),
+                    "Employment type": job.get("employmentType"),
+                    "Team": job.get("team"),
+                }
+                return details, str(job.get("descriptionPlain", "")).strip()
         raise FetchError(f"ashby {source.org}/{source.job_id}: no longer listed")
 
     def _get(self, url: str) -> Any:
@@ -282,7 +321,7 @@ def collect(
             except FetchError as exc:
                 print(f"skip {source.posting_id}: {exc}")
                 continue
-            text = f"{listing.role}\n{listing.company} | {listing.location}\n\n{body}\n"
+            text = _compose(listing, body)
             if not MIN_CHARS <= len(text) <= MAX_CHARS:
                 print(f"skip {source.posting_id}: {len(text)} characters")
                 continue
@@ -290,13 +329,7 @@ def collect(
             label = out / "labels" / f"{source.posting_id}.json"
             if not label.exists():
                 label.write_text(json.dumps(LABEL_TEMPLATE, indent=2) + "\n")
-            manifest[source.posting_id] = {
-                "id": source.posting_id,
-                **asdict(listing),
-                "board": source.board,
-                "chars": len(text),
-                "sha256": hashlib.sha256(text.encode()).hexdigest(),
-            }
+            manifest[source.posting_id] = _entry(source, listing, text)
             companies.add(listing.company)
             have += 1
             print(f"saved {source.posting_id}: {listing.company}, {listing.role}")
@@ -304,6 +337,48 @@ def collect(
     entries = [manifest[key] for key in sorted(manifest)]
     manifest_path.write_text("".join(json.dumps(entry) + "\n" for entry in entries))
     return entries
+
+
+def _compose(listing: Listing, body: str) -> str:
+    return f"{listing.role}\n{listing.company} | {listing.location}\n\n{body}\n"
+
+
+def _entry(source: Source, listing: Listing, text: str) -> dict[str, Any]:
+    return {
+        "id": source.posting_id,
+        **asdict(listing),
+        "board": source.board,
+        "chars": len(text),
+        "sha256": hashlib.sha256(text.encode()).hexdigest(),
+    }
+
+
+def refresh(boards: Boards, out: Path) -> list[dict[str, Any]]:
+    """Re-download every posting already in the manifest; same set, same labels.
+
+    A posting that has closed since keeps its saved text: the label was written
+    against it, and the hash still matches.
+    """
+    manifest_path = out / "postings.jsonl"
+    entries = [json.loads(line) for line in manifest_path.read_text().splitlines()]
+    fields = ("section", "company", "role", "location", "url")
+    updated: list[dict[str, Any]] = []
+    for entry in entries:
+        listing = Listing(**{name: entry[name] for name in fields})
+        source = parse_source(listing.url)
+        try:
+            if source is None:
+                raise FetchError(f"unsupported URL {listing.url}")
+            text = _compose(listing, boards.text(source))
+        except FetchError as exc:
+            print(f"kept {entry['id']} as saved: {exc}")
+            updated.append(entry)
+            continue
+        (out / "postings" / f"{entry['id']}.txt").write_text(text)
+        updated.append(_entry(source, listing, text))
+        print(f"refreshed {entry['id']}")
+    manifest_path.write_text("".join(json.dumps(entry) + "\n" for entry in updated))
+    return updated
 
 
 def main() -> None:
@@ -314,7 +389,15 @@ def main() -> None:
     )
     parser.add_argument("--readme", type=Path, help="local copy of the list instead of GitHub")
     parser.add_argument("--out", type=Path, default=Path("eval"))
+    parser.add_argument(
+        "--refresh", action="store_true", help="re-download the saved postings, keep the set"
+    )
     args = parser.parse_args()
+
+    if args.refresh:
+        entries = refresh(Boards(fetch_json), args.out)
+        print(f"{len(entries)} postings in {args.out / 'postings.jsonl'}")
+        return
 
     if args.readme:
         readme = args.readme.read_text()
