@@ -14,6 +14,7 @@ from scripts.collect_postings import (
     html_to_text,
     parse_listings,
     parse_source,
+    refresh,
 )
 
 # Same markup as the real list: an emoji marker, "↳" for "same company",
@@ -79,31 +80,51 @@ BODY = "We build things. " * 10
 
 RESPONSES: dict[str, Any] = {
     "https://boards-api.greenhouse.io/v1/boards/acme/jobs/111": {
+        "location": {"name": "New York, NY"},
         # Greenhouse escapes its HTML.
-        "content": f"&lt;p&gt;{BODY}&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Python&lt;/li&gt;&lt;/ul&gt;"
+        "content": f"&lt;p&gt;{BODY}&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Python&lt;/li&gt;&lt;/ul&gt;",
     },
     "https://api.lever.co/v0/postings/acme/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa": {
+        "workplaceType": "hybrid",
+        "categories": {
+            "location": "NYC",
+            "allLocations": ["NYC", "Austin, TX"],
+            "commitment": "Intern",
+            "team": "Platform",
+        },
         "descriptionPlain": BODY,
         "lists": [{"text": "Requirements", "content": "<li>Java</li><li>SQL</li>"}],
         "additionalPlain": "Equal opportunity employer.",
     },
     "https://api.ashbyhq.com/posting-api/job-board/initech": {
-        "jobs": [{"id": "cccccccc-cccc-cccc-cccc-cccccccccccc", "descriptionPlain": BODY}]
+        "jobs": [
+            {
+                "id": "cccccccc-cccc-cccc-cccc-cccccccccccc",
+                "location": "San Francisco",
+                "secondaryLocations": [{"location": "Seattle"}],
+                "workplaceType": "Hybrid",
+                "isRemote": True,
+                "employmentType": "Intern",
+                "team": "Research",
+                "descriptionPlain": BODY,
+            }
+        ]
     },
 }
 
 
 class FakeNetwork:
-    """Serves RESPONSES; anything else behaves like a closed posting."""
+    """Serves `responses`; anything else behaves like a closed posting."""
 
-    def __init__(self) -> None:
+    def __init__(self, responses: dict[str, Any] | None = None) -> None:
+        self.responses = RESPONSES if responses is None else responses
         self.calls: list[str] = []
 
     def __call__(self, url: str) -> Any:
         self.calls.append(url)
-        if url not in RESPONSES:
+        if url not in self.responses:
             raise FetchError(f"{url}: HTTP Error 404")
-        return RESPONSES[url]
+        return self.responses[url]
 
 
 def test_listings_come_only_from_target_sections_with_clean_fields() -> None:
@@ -196,4 +217,55 @@ def test_a_lost_manifest_never_costs_you_a_finished_label(tmp_path: Path) -> Non
 
     collect(listings, Boards(FakeNetwork(), 0), tmp_path, per_section=5, seed=1)
 
+    assert label.read_text() == '{"labeled": true}'
+
+
+@pytest.mark.parametrize(
+    ("source", "details"),
+    [
+        (Source("greenhouse", "acme", "111"), "Location: New York, NY"),
+        (
+            Source("lever", "acme", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
+            "Location: NYC; Austin, TX\nWorkplace: hybrid\nCommitment: Intern\nTeam: Platform",
+        ),
+        (
+            Source("ashby", "initech", "cccccccc-cccc-cccc-cccc-cccccccccccc"),
+            "Location: San Francisco; Seattle\nWorkplace: Hybrid\n"
+            "Employment type: Intern\nTeam: Research",
+        ),
+    ],
+)
+def test_the_job_details_beside_a_posting_come_before_its_description(
+    source: Source, details: str
+) -> None:
+    text = Boards(FakeNetwork(), 0).text(source)
+
+    assert text.startswith(f"{details}\n\nWe build things.")
+
+
+def test_unknown_details_are_left_out_not_printed() -> None:
+    url = "https://api.lever.co/v0/postings/acme/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    job = {**RESPONSES[url], "workplaceType": "unspecified", "categories": {"team": ""}}
+
+    text = Boards(FakeNetwork({url: job}), 0).text(Source("lever", "acme", url[-36:]))
+
+    assert text.startswith("We build things.")
+
+
+def test_refresh_redownloads_the_same_set_and_keeps_closed_postings(tmp_path: Path) -> None:
+    listings = parse_listings(README)
+    old = json.loads(json.dumps(RESPONSES).replace("We build things.", "Old wording here."))
+    before = collect(listings, Boards(FakeNetwork(old), 0), tmp_path, per_section=5, seed=1)
+    label = tmp_path / "labels" / f"{before[0]['id']}.json"
+    label.write_text('{"labeled": true}')
+    open_now = {url: job for url, job in RESPONSES.items() if "ashbyhq" not in url}
+
+    after = refresh(Boards(FakeNetwork(open_now), 0), tmp_path)  # Initech has closed
+
+    assert [e["id"] for e in after] == [e["id"] for e in before]
+    for entry in after:
+        text = (tmp_path / "postings" / f"{entry['id']}.txt").read_text()
+        wording = "Old wording here." if entry["board"] == "ashby" else "We build things."
+        assert wording in text
+        assert entry["sha256"] == hashlib.sha256(text.encode()).hexdigest()
     assert label.read_text() == '{"labeled": true}'
